@@ -641,7 +641,7 @@ private:
 
    real_t w_1 = 1e0;
    real_t w_2 = 1.0;
-   real_t w_3 = 0.0;
+   real_t w_3 = 1.0;
    real_t w_p = 0.1;
    bool pressureOpt = false;
 
@@ -1341,9 +1341,9 @@ public:
 
    real_t w_1 = 1e1;
    real_t w_2 = 1e1;
-   real_t w_3 = 0;
+   real_t w_3 = 1e1;
    real_t w_4 = 1e1;
-   real_t w_4_H1 = 1e-1;
+   real_t w_4_H1 = 0.0;
    real_t w_p = 1e6;
 
    double gamma = 1.0;
