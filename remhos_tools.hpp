@@ -23,6 +23,14 @@
 namespace mfem
 {
 
+constexpr real_t numerics_roundoff = 64 * std::numeric_limits<real_t>::epsilon();
+
+MFEM_HOST_DEVICE inline bool NumericsFinite(real_t x)
+{
+   constexpr real_t max_finite = std::numeric_limits<real_t>::max();
+   return x >= -max_finite && x <= max_finite;
+}
+
 Mesh *CartesianMesh(int dim, int mpi_cnt, int elem_per_mpi, bool print,
                     int &par_ref, int **partitioning);
 

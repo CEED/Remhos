@@ -285,6 +285,22 @@ void MassBasedAvg::CalcLOSolution(const Vector &u, Vector &du) const
    });
 
    timer->sw_LO.Stop();
+
+   if (verify_numerics)
+   {
+      const auto DU_LO = mfem::Reshape(du.Read(), ndofs, NE);
+      mfem::forall(NE, [=] MFEM_HOST_DEVICE (int e)
+      {
+         MFEM_VERIFY_KERNEL(NumericsFinite(vol[e]) && NumericsFinite(mass[e]),
+                            "LO mass-based average: NaN or infinity in element %d\n", e);
+         for (int j = 0; j < ndofs; j++)
+         {
+            MFEM_VERIFY_KERNEL(NumericsFinite(U(j, e) + δt * DU_LO(j, e)),
+                               "LO mass-based average: NaN or infinity in element %d\n", e);
+         }
+      });
+      if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK)) { MFEM_DEVICE_SYNC; }
+   }
 }
 
 void MassBasedAvg::MassesAndVolumesAtPosition(const ParGridFunction &u,

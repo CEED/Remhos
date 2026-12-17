@@ -69,6 +69,8 @@ void CGHOSolver::CalcHOSolution(const Vector &u, Vector &du) const
    delete K_mat;
 }
 
+constexpr real_t mass_inverse_abs_tol = 1e-8;
+
 LocalInverseHOSolver::LocalInverseHOSolver(ParFiniteElementSpace &space,
                                            ParBilinearForm &Mbf,
                                            ParBilinearForm &Kbf)
@@ -77,7 +79,7 @@ LocalInverseHOSolver::LocalInverseHOSolver(ParFiniteElementSpace &space,
    if (M.GetAssemblyLevel() == AssemblyLevel::PARTIAL)
    {
       M_inv = new DGMassInverse(space, BasisType::GaussLegendre);
-      M_inv->SetAbsTol(1e-8), M_inv->SetRelTol(0.0);
+      M_inv->SetAbsTol(mass_inverse_abs_tol), M_inv->SetRelTol(0.0);
    }
 }
 
@@ -125,6 +127,43 @@ void LocalInverseHOSolver::CalcHOSolution(const Vector &u, Vector &du) const
       timer->sw_L2inv.Start();
       M_inv->Update(), M_inv->Mult(rhs, du);
       timer->sw_L2inv.Stop();
+   }
+
+   if (verify_numerics)
+   {
+      Vector mass_action(u.Size()), lumped_mass(u.Size());
+      mass_action.UseDevice(true);
+      // Form the lumped weights M*1, then reuse the vector for M*du.
+      mass_action = 1.0;
+      M.Mult(mass_action, lumped_mass);
+      M.Mult(du, mass_action);
+      const int ne = pfes.GetNE();
+      const int nd = pfes.GetTypicalFE()->GetDof();
+      const auto x = u.Read(), dx = du.Read(), b = rhs.Read();
+      const auto a = mass_action.Read(), m = lumped_mass.Read();
+      mfem::forall(ne, [=] MFEM_HOST_DEVICE (int e)
+      {
+         real_t residual = 0.0, mass_scale = 0.0, scale = 0.0;
+         for (int i = e*nd; i < (e+1)*nd; i++)
+         {
+            MFEM_VERIFY_KERNEL(NumericsFinite(x[i]) && NumericsFinite(dx[i]) &&
+                               NumericsFinite(a[i]) && NumericsFinite(b[i]) &&
+                               NumericsFinite(m[i]),
+                               "HO mass solve: NaN or infinity in element %d\n", e);
+            residual += fabs(a[i] - b[i]);
+            mass_scale += fabs(m[i]);
+            scale += fabs(a[i]) + fabs(b[i]);
+         }
+         MFEM_VERIFY_KERNEL(NumericsFinite(residual) && NumericsFinite(mass_scale) &&
+                            NumericsFinite(scale),
+                            "HO mass solve: NaN or infinity in element %d\n", e);
+         // Allow for the norm and change of basis used by the PA mass inverse.
+         const real_t tol = 4 * mass_inverse_abs_tol * sqrt(mass_scale) +
+                            numerics_roundoff * scale;
+         MFEM_VERIFY_KERNEL(residual <= tol,
+                            "HO mass solve: excessive residual in element %d\n", e);
+      });
+      if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK)) { MFEM_DEVICE_SYNC; }
    }
 }
 

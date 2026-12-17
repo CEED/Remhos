@@ -481,9 +481,9 @@ void ClipScaleSolver::CalcFCTSolution(const ParGridFunction &u, const Vector &m,
    const bool update_bounds = smth_indicator != nullptr;
    if (update_bounds) MFEM_ABORT("UpdateBounds not ported to device")
 
-      mfem::forall(NE, [=] MFEM_HOST_DEVICE (int k)
+   constexpr double clip_tol = 1.0e-15;
+   mfem::forall(NE, [=] MFEM_HOST_DEVICE (int k)
    {
-      constexpr auto eps = 1.0e-15;
       double sumPos = 0.0, sumNeg = 0.0;
 
       // Clip.
@@ -519,12 +519,12 @@ void ClipScaleSolver::CalcFCTSolution(const ParGridFunction &u, const Vector &m,
       // Rescale.
       for (int j = 0; j < nd; j++)
       {
-         if (new_mass > eps)
+         if (new_mass > clip_tol)
          {
             F_CLIP(k,j) = fmin(0.0, F_CLIP(k,j)) -
                           fmax(0.0, F_CLIP(k,j)) * sumNeg / sumPos;
          }
-         if (new_mass < -eps)
+         if (new_mass < -clip_tol)
          {
             F_CLIP(k,j) = fmax(0.0, F_CLIP(k,j)) -
                           fmin(0.0, F_CLIP(k,j)) * sumPos / sumNeg;
@@ -538,6 +538,30 @@ void ClipScaleSolver::CalcFCTSolution(const ParGridFunction &u, const Vector &m,
       }
    });
    timer->sw_FCT.Stop();
+
+   if (verify_numerics)
+   {
+      const auto DU_FCT = du.Read();
+      mfem::forall(NE, [=] MFEM_HOST_DEVICE (int e)
+      {
+         real_t correction = 0.0, scale = 0.0;
+         for (int i = e*nd; i < (e+1)*nd; i++)
+         {
+            MFEM_VERIFY_KERNEL(NumericsFinite(M(i)) && NumericsFinite(DU_HO(i)) &&
+                               NumericsFinite(DU_LO(i)) &&
+                               NumericsFinite(U(i) + δt * DU_FCT[i]),
+                               "FCT clip-scale: NaN or infinity in element %d\n", e);
+            // The weighted FCT correction must leave the LO element mass unchanged.
+            correction += M(i) * (DU_FCT[i] - DU_LO(i));
+            scale += fabs(M(i)) * (fabs(DU_FCT[i]) + fabs(DU_LO(i)));
+         }
+         MFEM_VERIFY_KERNEL(NumericsFinite(correction) && NumericsFinite(scale),
+                            "FCT clip-scale: NaN or infinity in element %d\n", e);
+         MFEM_VERIFY_KERNEL(fabs(correction) <= clip_tol + numerics_roundoff * scale,
+                            "FCT clip-scale: element mass balance failed in element %d\n", e);
+      });
+      if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK)) { MFEM_DEVICE_SYNC; }
+   }
 }
 
 void ClipScaleSolver::CalcFCTProduct(const ParGridFunction &us, const Vector &m,
