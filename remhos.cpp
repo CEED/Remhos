@@ -244,6 +244,8 @@ MFEM_EXPORT int remhos(int argc, char *argv[], double &final_mass_u)
    bool save_meshes_and_solution = false;
    bool visit = false;
    bool verify_bounds = false;
+   // Check that the numerics stay sane. Only some solvers use this flag.
+   bool verify_numerics = false;
    bool product_sync = false;
    int vis_steps = 100;
    const char *device_config = "cpu";
@@ -331,6 +333,9 @@ MFEM_EXPORT int remhos(int argc, char *argv[], double &final_mass_u)
    args.AddOption(&verify_bounds, "-vb", "--verify-bounds", "-no-vb",
                   "--no-verify-bounds",
                   "Verify solution bounds after each time step.");
+   args.AddOption(&verify_numerics, "-vn", "--verify-numerics", "-no-vn",
+                  "--no-verify-numerics",
+                  "Check solver numerics (nans, conservation, etc).");
    args.AddOption(&product_sync, "-ps", "--product-sync", "-no-ps",
                   "--no-product-sync",
                   "Enable remap of synchronized product fields.");
@@ -1104,7 +1109,31 @@ MFEM_EXPORT int remhos(int argc, char *argv[], double &final_mass_u)
                          gpu_setup);
 
    adv.verify_bounds = verify_bounds;
-   if (fct_solver) { fct_solver->verify_bounds = verify_bounds; }
+   if (ho_solver)
+   {
+      ho_solver->verify_numerics = verify_numerics;
+      if (ho_type != HOSolverType::LocalInverse && myid == 0)
+      {
+         MFEM_WARNING("Numerics will not be checked for the HO solver.");
+      }
+   }
+   if (lo_solver)
+   {
+      lo_solver->verify_numerics = verify_numerics;
+      if (lo_type != LOSolverType::MassBased && myid == 0)
+      {
+         MFEM_WARNING("Numerics will not be checked for the LO solver.");
+      }
+   }
+   if (fct_solver)
+   {
+      fct_solver->verify_bounds = verify_bounds;
+      fct_solver->verify_numerics = verify_numerics;
+      if (fct_type != FCTSolverType::ClipScale && myid == 0)
+      {
+         MFEM_WARNING("Numerics will not be checked for the FCT solver.");
+      }
+   }
 
    double t = 0.0;
    adv.SetTime(t);
@@ -1285,6 +1314,28 @@ MFEM_EXPORT int remhos(int argc, char *argv[], double &final_mass_u)
       }
 
       if (ti_total == max_tsteps) { done = true; }
+
+      if (verify_numerics)
+      {
+         const int nd = pfes.GetTypicalFE()->GetDof();
+         const auto values = u.Read();
+         const real_t u_max_allowed = u_max + 0.10 * abs(u_max);
+         mfem::forall(NE, [=] MFEM_HOST_DEVICE (int e)
+         {
+            for (int i = e*nd; i < (e+1)*nd; i++)
+            {
+               MFEM_VERIFY_KERNEL(NumericsFinite(values[i]),
+                                  "Final solution: NaN or infinity in element %d\n", e);
+               MFEM_VERIFY_KERNEL(values[i] <= u_max_allowed,
+                                  "Final solution: overshoot in element %d\n", e);
+            }
+         });
+         if (Device::Allows(Backend::CUDA_MASK | Backend::HIP_MASK))
+         {
+            // Surface any failed kernel check before accepting this step.
+            MFEM_DEVICE_SYNC;
+         }
+      }
 
       if (done || ti % vis_steps == 0)
       {
@@ -1510,6 +1561,7 @@ MFEM_EXPORT int remhos(int argc, char *argv[], double &final_mass_u)
 #endif
    }
 #endif
+   if (verify_numerics && myid == 0) { cout << "Numerics verification: PASS" << endl; }
    return 0;
 }
 

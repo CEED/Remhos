@@ -41,6 +41,7 @@ public:
    virtual void CalcLOSolution(const Vector &u, Vector &du) const = 0;
 
    TimingData *timer = nullptr;
+   bool verify_numerics = false;
 };
 
 class Assembly;
@@ -95,8 +96,8 @@ protected:
 
 public:
    MassBasedAvg(ParFiniteElementSpace &space, HOSolver &hos,
-       const GridFunction *mesh_vel)
-       : LOSolver(space), ho_solver(hos), mesh_v(mesh_vel) { }
+                const GridFunction *mesh_vel)
+      : LOSolver(space), ho_solver(hos), mesh_v(mesh_vel) { }
 
    // Temporary HO solution, used only in the next call to CalcLOSolution().
    void SetHOSolution(Vector &du) { du_HO = &du; }

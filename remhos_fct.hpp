@@ -87,6 +87,7 @@ public:
 
    TimingData *timer = nullptr;
    bool verify_bounds = false;
+   bool verify_numerics = false;
 };
 
 class FluxBasedFCT : public FCTSolver

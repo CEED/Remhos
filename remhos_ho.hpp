@@ -39,6 +39,7 @@ public:
    virtual void CalcHOSolution(const Vector &u, Vector &du) const = 0;
 
    TimingData *timer = nullptr;
+   bool verify_numerics = false;
 };
 
 class CGHOSolver : public HOSolver
